@@ -9,6 +9,12 @@ import {
   KnownRepositoryGroup,
   makeRecentRepositoriesGroup,
 } from './group-repositories'
+import {
+  getRepositoryCategoryLabel,
+  getRepositoryCategoryPath,
+  isRepositoryCategoryDescendant,
+  IRepositoryCategorySettings,
+} from '../../models/repository-category'
 import { IFilterListGroup } from '../lib/filter-list'
 import { IMatches } from '../../lib/fuzzy-find'
 import { ILocalRepositoryState, Repository } from '../../models/repository'
@@ -33,6 +39,7 @@ const recentRepositoriesThreshold = 7
 interface IRepositoriesListProps {
   readonly selectedRepository: Repositoryish | null
   readonly repositories: ReadonlyArray<Repositoryish>
+  readonly repositoryCategorySettings: IRepositoryCategorySettings
   readonly recentRepositories: ReadonlyArray<number>
 
   /** A cache of the latest repository state values, keyed by the repository id */
@@ -79,6 +86,7 @@ interface IRepositoriesListProps {
 
 interface IRepositoriesListState {
   readonly newRepositoryMenuExpanded: boolean
+  readonly collapsedCategoryIds: ReadonlySet<string>
 }
 
 const RowHeight = 29
@@ -118,11 +126,20 @@ export class RepositoriesList extends React.Component<
   private getRepositoryGroups = memoizeOne(
     (
       repositories: ReadonlyArray<Repositoryish> | null,
-      localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>
+      localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>,
+      categorySettings: IRepositoryCategorySettings,
+      collapsedCategoryIds: ReadonlySet<string>,
+      filterText: string
     ) =>
       repositories === null
         ? []
-        : groupRepositories(repositories, localRepositoryStateLookup)
+        : groupRepositories(
+            repositories,
+            localRepositoryStateLookup,
+            categorySettings,
+            collapsedCategoryIds,
+            filterText
+          )
   )
 
   /**
@@ -141,6 +158,7 @@ export class RepositoriesList extends React.Component<
 
     this.state = {
       newRepositoryMenuExpanded: false,
+      collapsedCategoryIds: new Set<string>(),
     }
   }
 
@@ -154,33 +172,87 @@ export class RepositoriesList extends React.Component<
         matches={matches}
         aheadBehind={item.aheadBehind}
         changedFilesCount={item.changedFilesCount}
+        indentLevel={item.indentLevel}
       />
     )
   }
 
   private getGroupLabel(identifier: RepositoryGroupIdentifier) {
-    if (identifier === KnownRepositoryGroup.Enterprise) {
-      return 'Enterprise'
-    } else if (identifier === KnownRepositoryGroup.NonGitHub) {
-      return 'Other'
+    if (identifier === KnownRepositoryGroup.NonGitHub) {
+      return 'Uncategorized'
     } else {
       return identifier
     }
   }
 
+  private isCategoryGroup(identifier: string) {
+    return identifier.startsWith('category:')
+  }
+
+  private getCategoryIdFromGroup(identifier: string) {
+    return this.isCategoryGroup(identifier)
+      ? identifier.slice('category:'.length)
+      : null
+  }
+
+  private toggleCategory = (categoryId: string) => {
+    const collapsedCategoryIds = new Set(this.state.collapsedCategoryIds)
+    if (collapsedCategoryIds.has(categoryId)) {
+      collapsedCategoryIds.delete(categoryId)
+    } else {
+      collapsedCategoryIds.add(categoryId)
+    }
+    this.setState({ collapsedCategoryIds })
+  }
+
   private renderGroupHeader = (id: string) => {
     const identifier = id as RepositoryGroupIdentifier
     const label = this.getGroupLabel(identifier)
+    const categoryId = this.getCategoryIdFromGroup(id)
+    const categoryPath =
+      categoryId === null
+        ? []
+        : getRepositoryCategoryPath(
+            this.props.repositoryCategorySettings,
+            categoryId
+          )
+    const category = categoryPath[categoryPath.length - 1]
+    const categoryLabel = categoryPath.map(item => item.name).join(' / ')
+    const isFiltering = this.props.filterText.trim().length > 0
+    const isCollapsed =
+      categoryId !== null &&
+      !isFiltering &&
+      this.state.collapsedCategoryIds.has(categoryId)
 
     return (
       <TooltippedContent
         key={identifier}
         className="filter-list-group-header"
-        tooltip={label}
+        tooltip={categoryLabel || label}
         onlyWhenOverflowed={true}
         tagName="div"
       >
-        {label}
+        {categoryId !== null && category !== undefined ? (
+          <button
+            type="button"
+            className="repository-category-header-button"
+            style={{ paddingLeft: `${(categoryPath.length - 1) * 14}px` }}
+            aria-expanded={!isCollapsed}
+            aria-disabled={isFiltering}
+            data-category-id={categoryId}
+            onClick={this.onCategoryHeaderClick}
+            onContextMenu={this.onCategoryHeaderContextMenu}
+          >
+            <Octicon
+              symbol={
+                isCollapsed ? octicons.chevronRight : octicons.chevronDown
+              }
+            />
+            {category.name}
+          </button>
+        ) : (
+          label
+        )}
       </TooltippedContent>
     )
   }
@@ -214,6 +286,13 @@ export class RepositoriesList extends React.Component<
       onViewOnGitHub: this.props.onViewOnGitHub,
       repository: item.repository,
       shellLabel: this.props.shellLabel,
+      categorySettings: this.props.repositoryCategorySettings,
+      onMoveRepositoryToCategory: (repository, categoryId) =>
+        this.props.dispatcher.moveRepositoryToCategory(
+          repository.id,
+          categoryId
+        ),
+      onCreateRepositoryCategory: () => this.showRepositoryCategoryDialog(null),
     })
 
     showContextualMenu(items)
@@ -222,18 +301,24 @@ export class RepositoriesList extends React.Component<
   private getItemAriaLabel = (item: IRepositoryListItem) => item.repository.name
   private getGroupAriaLabelGetter =
     (groups: ReadonlyArray<IFilterListGroup<IRepositoryListItem>>) =>
-    (group: number) =>
-      groups[group].identifier
+    (group: number) => {
+      const identifier = groups[group].identifier
+      const categoryId = this.getCategoryIdFromGroup(identifier)
+      return categoryId === null
+        ? this.getGroupLabel(identifier as RepositoryGroupIdentifier)
+        : getRepositoryCategoryLabel(
+            this.props.repositoryCategorySettings,
+            categoryId
+          )
+    }
 
   public render() {
     const baseGroups = this.getRepositoryGroups(
       this.props.repositories,
-      this.props.localRepositoryStateLookup
-    )
-
-    const selectedItem = this.getSelectedListItem(
-      baseGroups,
-      this.props.selectedRepository
+      this.props.localRepositoryStateLookup,
+      this.props.repositoryCategorySettings,
+      this.state.collapsedCategoryIds,
+      this.props.filterText
     )
 
     const groups =
@@ -247,6 +332,10 @@ export class RepositoriesList extends React.Component<
             ...baseGroups,
           ]
         : baseGroups
+
+    const selectedItem =
+      this.getSelectedListItem(baseGroups, this.props.selectedRepository) ??
+      this.getSelectedListItem(groups, this.props.selectedRepository)
 
     return (
       <div className="repository-list">
@@ -264,6 +353,8 @@ export class RepositoriesList extends React.Component<
           invalidationProps={{
             repositories: this.props.repositories,
             filterText: this.props.filterText,
+            repositoryCategorySettings: this.props.repositoryCategorySettings,
+            collapsedCategoryIds: this.state.collapsedCategoryIds,
           }}
           onItemContextMenu={this.onItemContextMenu}
           getGroupAriaLabel={this.getGroupAriaLabelGetter(groups)}
@@ -335,6 +426,11 @@ export class RepositoriesList extends React.Component<
           : 'Add existing repository…',
         action: this.onAddExistingRepository,
       },
+      { type: 'separator' },
+      {
+        label: 'Create category…',
+        action: () => this.showRepositoryCategoryDialog(null),
+      },
     ]
 
     this.setState({ newRepositoryMenuExpanded: true })
@@ -367,5 +463,77 @@ export class RepositoriesList extends React.Component<
 
   private onRemoveRepositoryAlias = (repository: Repository) => {
     this.props.dispatcher.changeRepositoryAlias(repository, null)
+  }
+
+  private showRepositoryCategoryDialog = (parentId: string | null) => {
+    this.props.dispatcher.showPopup({
+      type: PopupType.RepositoryCategory,
+      name: '',
+      parentId,
+    })
+  }
+
+  private onCategoryHeaderClick = (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    const categoryId = event.currentTarget.dataset.categoryId
+    if (categoryId !== undefined && this.props.filterText.trim().length === 0) {
+      this.toggleCategory(categoryId)
+    }
+  }
+
+  private onCategoryHeaderContextMenu = (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+
+    const settings = this.props.repositoryCategorySettings
+    const category = settings.categories.find(
+      c => c.id === event.currentTarget.dataset.categoryId
+    )
+    if (category === undefined) {
+      return
+    }
+    const possibleParents = settings.categories.filter(
+      candidate =>
+        candidate.id !== category.id &&
+        !isRepositoryCategoryDescendant(settings, category.id, candidate.id)
+    )
+    const moveItems: IMenuItem[] = [
+      {
+        label: 'Top level',
+        action: () =>
+          this.props.dispatcher.moveRepositoryCategory(category.id, null),
+      },
+      ...possibleParents.map(parent => ({
+        label: getRepositoryCategoryLabel(settings, parent.id),
+        action: () =>
+          this.props.dispatcher.moveRepositoryCategory(category.id, parent.id),
+      })),
+    ]
+
+    showContextualMenu([
+      {
+        label: 'Add subcategory…',
+        action: () => this.showRepositoryCategoryDialog(category.id),
+      },
+      {
+        label: 'Rename category…',
+        action: () =>
+          this.props.dispatcher.showPopup({
+            type: PopupType.RepositoryCategory,
+            name: category.name,
+            categoryId: category.id,
+          }),
+      },
+      { label: 'Move category to', submenu: moveItems },
+      { type: 'separator' },
+      {
+        label: 'Delete category',
+        action: () =>
+          this.props.dispatcher.deleteRepositoryCategory(category.id),
+      },
+    ])
   }
 }

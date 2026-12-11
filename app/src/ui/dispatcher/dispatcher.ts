@@ -839,6 +839,32 @@ export class Dispatcher {
     return this.appStore._changeRepositoryAlias(repository, newAlias)
   }
 
+  public createRepositoryCategory(name: string, parentId: string | null): void {
+    this.appStore._createRepositoryCategory(name, parentId)
+  }
+
+  public renameRepositoryCategory(categoryId: string, name: string): void {
+    this.appStore._renameRepositoryCategory(categoryId, name)
+  }
+
+  public moveRepositoryCategory(
+    categoryId: string,
+    parentId: string | null
+  ): void {
+    this.appStore._moveRepositoryCategory(categoryId, parentId)
+  }
+
+  public deleteRepositoryCategory(categoryId: string): void {
+    this.appStore._deleteRepositoryCategory(categoryId)
+  }
+
+  public moveRepositoryToCategory(
+    repositoryId: number,
+    categoryId: string | null
+  ): void {
+    this.appStore._moveRepositoryToCategory(repositoryId, categoryId)
+  }
+
   /** Rename the branch to a new name. */
   public renameBranch(
     repository: Repository,

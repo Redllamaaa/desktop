@@ -242,6 +242,17 @@ import {
   selectWorkingDirectoryFiles,
 } from './updates/changes-state'
 import { ManualConflictResolution } from '../../models/manual-conflict-resolution'
+import {
+  assignRepositoryToCategory,
+  createRepositoryCategory,
+  deleteRepositoryCategory,
+  EmptyRepositoryCategorySettings,
+  IRepositoryCategorySettings,
+  moveRepositoryCategory,
+  parseRepositoryCategorySettings,
+  renameRepositoryCategory,
+  RepositoryCategoriesKey,
+} from '../../models/repository-category'
 import { BranchPruner } from './helpers/branch-pruner'
 import { enableCustomIntegration } from '../feature-flag'
 import { Banner, BannerType } from '../../models/banner'
@@ -456,6 +467,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private accounts: ReadonlyArray<Account> = new Array<Account>()
   private repositories: ReadonlyArray<Repository> = new Array<Repository>()
   private recentRepositories: ReadonlyArray<number> = new Array<number>()
+  private repositoryCategorySettings: IRepositoryCategorySettings =
+    EmptyRepositoryCategorySettings
 
   private selectedRepository: Repository | CloningRepository | null = null
 
@@ -616,6 +629,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
     private readonly notificationsStore: NotificationsStore
   ) {
     super()
+
+    this.repositoryCategorySettings = parseRepositoryCategorySettings(
+      getObject<unknown>(RepositoryCategoriesKey)
+    )
 
     this.showWelcomeFlow = !hasShownWelcomeFlow()
 
@@ -1019,6 +1036,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return {
       accounts: this.accounts,
       repositories,
+      repositoryCategorySettings: this.repositoryCategorySettings,
       recentRepositories: this.recentRepositories,
       localRepositoryStateLookup: this.localRepositoryStateLookup,
       windowState: this.windowState,
@@ -4327,6 +4345,74 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
+  public _createRepositoryCategory(
+    name: string,
+    parentId: string | null
+  ): void {
+    this.updateRepositoryCategorySettings(
+      createRepositoryCategory(this.repositoryCategorySettings, name, parentId)
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _renameRepositoryCategory(categoryId: string, name: string): void {
+    this.updateRepositoryCategorySettings(
+      renameRepositoryCategory(
+        this.repositoryCategorySettings,
+        categoryId,
+        name
+      )
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _moveRepositoryCategory(
+    categoryId: string,
+    parentId: string | null
+  ): void {
+    this.updateRepositoryCategorySettings(
+      moveRepositoryCategory(
+        this.repositoryCategorySettings,
+        categoryId,
+        parentId
+      )
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _deleteRepositoryCategory(categoryId: string): void {
+    this.updateRepositoryCategorySettings(
+      deleteRepositoryCategory(this.repositoryCategorySettings, categoryId)
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _moveRepositoryToCategory(
+    repositoryId: number,
+    categoryId: string | null
+  ): void {
+    this.updateRepositoryCategorySettings(
+      assignRepositoryToCategory(
+        this.repositoryCategorySettings,
+        repositoryId,
+        categoryId
+      )
+    )
+  }
+
+  private updateRepositoryCategorySettings(
+    settings: IRepositoryCategorySettings
+  ) {
+    if (settings === this.repositoryCategorySettings) {
+      return
+    }
+
+    this.repositoryCategorySettings = settings
+    setObject(RepositoryCategoriesKey, settings)
+    this.emitUpdate()
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
   public async _renameBranch(
     repository: Repository,
     branch: Branch,
@@ -6211,6 +6297,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         this._removeCloningRepository(repository)
       } else {
         await this.repositoriesStore.removeRepository(repository)
+        this._moveRepositoryToCategory(repository.id, null)
       }
     } catch (err) {
       this.emitError(err)

@@ -132,6 +132,7 @@ import { CommitDragElement } from './drag-elements/commit-drag-element'
 import classNames from 'classnames'
 import { MoveToApplicationsFolder } from './move-to-applications-folder'
 import { ChangeRepositoryAlias } from './change-repository-alias/change-repository-alias-dialog'
+import { RepositoryCategoryDialog } from './repository-category/repository-category-dialog'
 import { ThankYou } from './thank-you'
 import {
   getUserContributions,
@@ -2079,6 +2080,17 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       }
+      case PopupType.RepositoryCategory: {
+        return (
+          <RepositoryCategoryDialog
+            dispatcher={this.props.dispatcher}
+            name={popup.name}
+            categoryId={popup.categoryId}
+            parentId={popup.parentId}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
       case PopupType.ThankYou:
         return (
           <ThankYou
@@ -2713,6 +2725,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         selectedRepository={selectedRepository}
         onSelectionChanged={this.onSelectionChanged}
         repositories={this.state.repositories}
+        repositoryCategorySettings={this.state.repositoryCategorySettings}
         recentRepositories={this.state.recentRepositories}
         localRepositoryStateLookup={this.state.localRepositoryStateLookup}
         askForConfirmationOnRemoveRepository={
@@ -2901,6 +2914,15 @@ export class App extends React.Component<IAppProps, IAppState> {
       shellLabel: this.state.useCustomShell
         ? undefined
         : this.state.selectedShell,
+      categorySettings: this.state.repositoryCategorySettings,
+      onMoveRepositoryToCategory: (repo, categoryId) =>
+        this.props.dispatcher.moveRepositoryToCategory(repo.id, categoryId),
+      onCreateRepositoryCategory: () =>
+        this.props.dispatcher.showPopup({
+          type: PopupType.RepositoryCategory,
+          name: '',
+          parentId: null,
+        }),
     })
 
     showContextualMenu(items)

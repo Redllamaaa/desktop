@@ -30,6 +30,9 @@ export interface IFilterListGroup<T extends IFilterListItem> {
 
   /** The items in the group. */
   readonly items: ReadonlyArray<T>
+
+  /** Render this group header when empty, including when a matching descendant is visible. */
+  readonly showWhenEmpty?: boolean
 }
 
 interface IFlattenedGroup {
@@ -603,7 +606,7 @@ function createStateUpdate<T extends IFilterListItem>(
           item,
         }))
 
-    if (!items.length) {
+    if (!items.length && !group.showWhenEmpty) {
       continue
     }
 

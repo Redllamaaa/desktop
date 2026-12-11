@@ -1,6 +1,10 @@
 import { Repository } from '../../models/repository'
 import { IMenuItem } from '../../lib/menu-item'
 import { Repositoryish } from './group-repositories'
+import {
+  getRepositoryCategoryLabel,
+  IRepositoryCategorySettings,
+} from '../../models/repository-category'
 import { clipboard } from 'electron'
 import {
   RevealInFileManagerLabel,
@@ -20,6 +24,12 @@ interface IRepositoryListItemContextMenuConfig {
   onRemoveRepository: (repository: Repositoryish) => void
   onChangeRepositoryAlias: (repository: Repository) => void
   onRemoveRepositoryAlias: (repository: Repository) => void
+  categorySettings: IRepositoryCategorySettings
+  onMoveRepositoryToCategory: (
+    repository: Repositoryish,
+    categoryId: string | null
+  ) => void
+  onCreateRepositoryCategory: () => void
 }
 
 export const generateRepositoryListContextMenu = (
@@ -37,6 +47,7 @@ export const generateRepositoryListContextMenu = (
     : DefaultShellLabel
 
   const items: ReadonlyArray<IMenuItem> = [
+    ...buildCategoryMenuItems(config),
     ...buildAliasMenuItems(config),
     {
       label: __DARWIN__ ? 'Copy Repo Name' : 'Copy repo name',
@@ -75,6 +86,41 @@ export const generateRepositoryListContextMenu = (
   ]
 
   return items
+}
+
+const buildCategoryMenuItems = (
+  config: IRepositoryListItemContextMenuConfig
+): ReadonlyArray<IMenuItem> => {
+  if (!(config.repository instanceof Repository)) {
+    return []
+  }
+
+  const categoryItems = config.categorySettings.categories.map(category => ({
+    label: getRepositoryCategoryLabel(config.categorySettings, category.id),
+    action: () =>
+      config.onMoveRepositoryToCategory(config.repository, category.id),
+  }))
+
+  return [
+    {
+      label: 'Move to category',
+      submenu: [
+        {
+          label: 'Uncategorized',
+          action: () =>
+            config.onMoveRepositoryToCategory(config.repository, null),
+        },
+        ...(categoryItems.length > 0 ? [{ type: 'separator' as const }] : []),
+        ...categoryItems,
+        { type: 'separator' },
+        {
+          label: 'Create category…',
+          action: config.onCreateRepositoryCategory,
+        },
+      ],
+    },
+    { type: 'separator' },
+  ]
 }
 
 const buildAliasMenuItems = (

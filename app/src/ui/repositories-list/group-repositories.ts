@@ -4,20 +4,18 @@ import {
   nameOf,
 } from '../../models/repository'
 import { CloningRepository } from '../../models/cloning-repository'
-import { getDotComAPIEndpoint } from '../../lib/api'
 import { caseInsensitiveCompare } from '../../lib/compare'
 import { IFilterListGroup, IFilterListItem } from '../lib/filter-list'
 import { IAheadBehind } from '../../models/branch'
+import {
+  EmptyRepositoryCategorySettings,
+  getRepositoryCategoryPath,
+  IRepositoryCategory,
+  IRepositoryCategorySettings,
+} from '../../models/repository-category'
 
-/**
- * Special, reserved repository group names
- *
- * (GitHub.com user and org names cannot contain `_`,
- * so these are safe to union with all possible
- * GitHub repo owner names)
- */
+/** Reserved identifiers for built-in repository sections. */
 export enum KnownRepositoryGroup {
-  Enterprise = '_Enterprise_',
   NonGitHub = '_Non-GitHub_',
 }
 
@@ -32,6 +30,7 @@ export interface IRepositoryListItem extends IFilterListItem {
   readonly needsDisambiguation: boolean
   readonly aheadBehind: IAheadBehind | null
   readonly changedFilesCount: number
+  readonly indentLevel: number
 }
 
 const fallbackValue = {
@@ -41,81 +40,139 @@ const fallbackValue = {
 
 export function groupRepositories(
   repositories: ReadonlyArray<Repositoryish>,
-  localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>
+  localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>,
+  categorySettings: IRepositoryCategorySettings = EmptyRepositoryCategorySettings,
+  collapsedCategoryIds: ReadonlySet<string> = new Set<string>(),
+  filterText: string = ''
 ): ReadonlyArray<IFilterListGroup<IRepositoryListItem>> {
-  const grouped = new Map<RepositoryGroupIdentifier, Repositoryish[]>()
-  const gitHubOwners = new Set<string>()
-  for (const repository of repositories) {
-    const gitHubRepository =
-      repository instanceof Repository ? repository.gitHubRepository : null
-    let group: RepositoryGroupIdentifier = KnownRepositoryGroup.NonGitHub
-    if (gitHubRepository) {
-      if (gitHubRepository.endpoint === getDotComAPIEndpoint()) {
-        group = gitHubRepository.owner.login
-        gitHubOwners.add(group)
-      } else {
-        group = KnownRepositoryGroup.Enterprise
-      }
-    } else {
-      group = KnownRepositoryGroup.NonGitHub
-    }
-
-    let repositories = grouped.get(group)
-    if (!repositories) {
-      repositories = new Array<Repository>()
-      grouped.set(group, repositories)
-    }
-
-    repositories.push(repository)
+  const groups = new Array<IFilterListGroup<IRepositoryListItem>>()
+  const categoryById = new Map(
+    categorySettings.categories.map(
+      category => [category.id, category] as const
+    )
+  )
+  const childrenByParent = new Map<string | null, Array<IRepositoryCategory>>()
+  for (const category of categorySettings.categories) {
+    const parentId =
+      category.parentId !== null && categoryById.has(category.parentId)
+        ? category.parentId
+        : null
+    const siblings = childrenByParent.get(parentId) ?? []
+    siblings.push(category)
+    childrenByParent.set(parentId, siblings)
   }
 
-  const groups = new Array<IFilterListGroup<IRepositoryListItem>>()
-
-  const addGroup = (identifier: RepositoryGroupIdentifier) => {
-    const repositories = grouped.get(identifier)
-    if (!repositories || repositories.length === 0) {
-      return
+  const repositoryByCategory = new Map<string, Array<Repositoryish>>()
+  const uncategorized = new Array<Repositoryish>()
+  for (const repository of repositories) {
+    if (!(repository instanceof Repository)) {
+      uncategorized.push(repository)
+      continue
     }
 
-    const names = new Map<string, number>()
-    for (const repository of repositories) {
-      const existingCount = names.get(repository.name) || 0
-      names.set(repository.name, existingCount + 1)
+    const categoryId = categorySettings.repositoryCategoryLookup[repository.id]
+    if (categoryId === undefined || !categoryById.has(categoryId)) {
+      uncategorized.push(repository)
+      continue
     }
 
-    repositories.sort((x, y) =>
-      caseInsensitiveCompare(repositorySortingKey(x), repositorySortingKey(y))
+    const assigned = repositoryByCategory.get(categoryId) ?? []
+    assigned.push(repository)
+    repositoryByCategory.set(categoryId, assigned)
+  }
+
+  const isFiltering = filterText.trim().length > 0
+  const itemsByCategory = new Map<string, ReadonlyArray<IRepositoryListItem>>()
+  for (const category of categorySettings.categories) {
+    itemsByCategory.set(
+      category.id,
+      makeRepositoryListItems(
+        repositoryByCategory.get(category.id) ?? [],
+        localRepositoryStateLookup,
+        getRepositoryCategoryPath(categorySettings, category.id).map(
+          parent => parent.name
+        )
+      )
     )
-    const items: ReadonlyArray<IRepositoryListItem> = repositories.map(r => {
-      const nameCount = names.get(r.name) || 0
-      const { aheadBehind, changedFilesCount } =
-        localRepositoryStateLookup.get(r.id) || fallbackValue
-      const repositoryText =
-        r instanceof Repository ? [r.alias ?? r.name, nameOf(r)] : [r.name]
+  }
 
-      return {
-        text: repositoryText,
-        id: r.id.toString(),
-        repository: r,
-        needsDisambiguation:
-          nameCount > 1 && identifier === KnownRepositoryGroup.Enterprise,
-        aheadBehind,
-        changedFilesCount,
-      }
+  const addCategory = (category: IRepositoryCategory) => {
+    const isCollapsed = !isFiltering && collapsedCategoryIds.has(category.id)
+    groups.push({
+      identifier: `category:${category.id}`,
+      items: isCollapsed ? [] : itemsByCategory.get(category.id) ?? [],
+      showWhenEmpty: !isFiltering,
     })
 
-    groups.push({ identifier, items })
+    if (!isCollapsed) {
+      for (const child of childrenByParent.get(category.id) ?? []) {
+        addCategory(child)
+      }
+    }
   }
 
-  // NB: This ordering reflects the order in the repositories sidebar.
-  const owners = [...gitHubOwners.values()]
-  owners.sort(caseInsensitiveCompare)
-  owners.forEach(addGroup)
+  for (const category of childrenByParent.get(null) ?? []) {
+    addCategory(category)
+  }
 
-  addGroup(KnownRepositoryGroup.Enterprise)
-  addGroup(KnownRepositoryGroup.NonGitHub)
+  const uncategorizedItems = makeRepositoryListItems(
+    uncategorized,
+    localRepositoryStateLookup
+  )
+  groups.push({
+    identifier: KnownRepositoryGroup.NonGitHub,
+    items: uncategorizedItems,
+    showWhenEmpty: !isFiltering,
+  })
 
   return groups
+}
+
+function makeRepositoryListItems(
+  repositories: ReadonlyArray<Repositoryish>,
+  localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>,
+  categoryPath: ReadonlyArray<string> = [],
+  sort: boolean = true
+): ReadonlyArray<IRepositoryListItem> {
+  const orderedRepositories = sort
+    ? [...repositories].sort((x, y) =>
+        caseInsensitiveCompare(repositorySortingKey(x), repositorySortingKey(y))
+      )
+    : repositories
+  const names = new Map<string, number>()
+  for (const repository of orderedRepositories) {
+    const key = repositorySortingKey(repository).toLocaleLowerCase()
+    names.set(key, (names.get(key) ?? 0) + 1)
+  }
+
+  return orderedRepositories.map(repository => {
+    const { aheadBehind, changedFilesCount } =
+      localRepositoryStateLookup.get(repository.id) || fallbackValue
+    const categoryPathText = categoryPath.join(' / ')
+    const repositoryText =
+      repository instanceof Repository
+        ? [
+            repository.alias ?? repository.name,
+            [categoryPathText, nameOf(repository)]
+              .filter(text => text.length > 0)
+              .join(' '),
+          ]
+        : categoryPathText.length > 0
+        ? [repository.name, categoryPathText]
+        : [repository.name]
+
+    return {
+      text: repositoryText,
+      id: repository.id.toString(),
+      repository,
+      needsDisambiguation:
+        (names.get(repositorySortingKey(repository).toLocaleLowerCase()) ?? 0) >
+        1,
+      aheadBehind,
+      changedFilesCount,
+      indentLevel: categoryPath.length,
+    }
+  })
 }
 
 /**
@@ -130,43 +187,19 @@ export function makeRecentRepositoriesGroup(
   repositories: ReadonlyArray<Repositoryish>,
   localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>
 ): IFilterListGroup<IRepositoryListItem> {
-  const names = new Map<string, number>()
-  for (const id of recentRepositories) {
-    const repository = repositories.find(r => r.id === id)
-    if (repository !== undefined) {
-      const alias = repository instanceof Repository ? repository.alias : null
-      const name = alias ?? repository.name
-      const existingCount = names.get(name) || 0
-      names.set(name, existingCount + 1)
-    }
-  }
-
-  const items = new Array<IRepositoryListItem>()
-
-  for (const id of recentRepositories) {
-    const repository = repositories.find(r => r.id === id)
-    if (repository === undefined) {
-      continue
-    }
-
-    const { aheadBehind, changedFilesCount } =
-      localRepositoryStateLookup.get(id) || fallbackValue
-    const repositoryAlias =
-      repository instanceof Repository ? repository.alias : null
-    const repositoryText =
-      repository instanceof Repository
-        ? [repositoryAlias ?? repository.name, nameOf(repository)]
-        : [repository.name]
-    const nameCount = names.get(repositoryAlias ?? repository.name) || 0
-    items.push({
-      text: repositoryText,
-      id: id.toString(),
-      repository,
-      needsDisambiguation: nameCount > 1,
-      aheadBehind,
-      changedFilesCount,
-    })
-  }
+  const repositoriesById = new Map(
+    repositories.map(repository => [repository.id, repository] as const)
+  )
+  const items = makeRepositoryListItems(
+    recentRepositories
+      .map(id => repositoriesById.get(id))
+      .filter(
+        (repository): repository is Repositoryish => repository !== undefined
+      ),
+    localRepositoryStateLookup,
+    [],
+    false
+  )
 
   return {
     identifier: 'Recent',

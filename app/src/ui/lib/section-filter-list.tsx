@@ -667,7 +667,7 @@ function createStateUpdate<T extends IFilterListItem>(
           item,
         }))
 
-    if (!items.length) {
+    if (!items.length && !group.showWhenEmpty) {
       continue
     }
 

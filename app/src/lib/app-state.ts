@@ -51,6 +51,7 @@ import { IAPIRepoRuleset } from './api'
 import { ICustomIntegration } from './custom-integration'
 import { Emoji } from './emoji'
 import { IUpdateState } from '../ui/lib/update-store'
+import { IRepositoryCategorySettings } from '../models/repository-category'
 
 export enum SelectionType {
   Repository,
@@ -78,6 +79,9 @@ export interface IAppState {
    * The current list of repositories tracked in the application
    */
   readonly repositories: ReadonlyArray<Repository | CloningRepository>
+
+  /** User-managed groups for the repository picker. */
+  readonly repositoryCategorySettings: IRepositoryCategorySettings
 
   /**
    * List of IDs of the most recently opened repositories (most recent first)

@@ -26,6 +26,9 @@ interface IRepositoryListItemProps {
 
   /** Number of uncommitted changes */
   readonly changedFilesCount: number
+
+  /** Number of category levels containing this repository. */
+  readonly indentLevel: number
 }
 
 /** A repository item. */
@@ -54,7 +57,15 @@ export class RepositoryListItem extends React.Component<
     })
 
     return (
-      <div className="repository-list-item" ref={this.listItemRef}>
+      <div
+        className="repository-list-item"
+        ref={this.listItemRef}
+        style={{
+          paddingLeft: `calc(var(--spacing) + ${
+            this.props.indentLevel * 14
+          }px)`,
+        }}
+      >
         <Tooltip target={this.listItemRef}>{this.renderTooltip()}</Tooltip>
 
         <Octicon
@@ -102,7 +113,8 @@ export class RepositoryListItem extends React.Component<
     ) {
       return (
         nextProps.repository.id !== this.props.repository.id ||
-        nextProps.matches !== this.props.matches
+        nextProps.matches !== this.props.matches ||
+        nextProps.indentLevel !== this.props.indentLevel
       )
     } else {
       return true

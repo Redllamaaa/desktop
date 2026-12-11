@@ -29,27 +29,15 @@ describe('repository list grouping', () => {
 
   const cache = new Map<number, ILocalRepositoryState>()
 
-  it('groups repositories by owners/Enterprise/Other', () => {
+  it('places unassigned repositories in Uncategorized', () => {
     const grouped = groupRepositories(repositories, cache)
-    expect(grouped).toHaveLength(3)
-
-    expect(grouped[0].identifier).toBe('me')
-    expect(grouped[0].items).toHaveLength(1)
-
-    let item = grouped[0].items[0]
-    expect(item.repository.path).toBe('repo2')
-
-    expect(grouped[1].identifier).toBe(KnownRepositoryGroup.Enterprise)
-    expect(grouped[1].items).toHaveLength(1)
-
-    item = grouped[1].items[0]
-    expect(item.repository.path).toBe('repo3')
-
-    expect(grouped[2].identifier).toBe(KnownRepositoryGroup.NonGitHub)
-    expect(grouped[2].items).toHaveLength(1)
-
-    item = grouped[2].items[0]
-    expect(item.repository.path).toBe('repo1')
+    expect(grouped).toHaveLength(1)
+    expect(grouped[0].identifier).toBe(KnownRepositoryGroup.NonGitHub)
+    expect(grouped[0].items.map(item => item.repository.path)).toEqual([
+      'repo2',
+      'repo3',
+      'repo1',
+    ])
   })
 
   it('sorts repositories alphabetically within each group', () => {
@@ -73,25 +61,18 @@ describe('repository list grouping', () => {
       [repoC, repoB, repoZ, repoD, repoA],
       cache
     )
-    expect(grouped).toHaveLength(2)
-
-    expect(grouped[0].identifier).toBe('me')
-    expect(grouped[0].items).toHaveLength(2)
-
-    let items = grouped[0].items
-    expect(items[0].repository.path).toBe('b')
-    expect(items[1].repository.path).toBe('d')
-
-    expect(grouped[1].identifier).toBe(KnownRepositoryGroup.NonGitHub)
-    expect(grouped[1].items).toHaveLength(3)
-
-    items = grouped[1].items
-    expect(items[0].repository.path).toBe('a')
-    expect(items[1].repository.path).toBe('c')
-    expect(items[2].repository.path).toBe('z')
+    expect(grouped).toHaveLength(1)
+    expect(grouped[0].identifier).toBe(KnownRepositoryGroup.NonGitHub)
+    expect(grouped[0].items.map(item => item.repository.path)).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+      'z',
+    ])
   })
 
-  it('only disambiguates Enterprise repositories', () => {
+  it('disambiguates duplicate names inside a custom group', () => {
     const repoA = new Repository(
       'repo',
       1,
@@ -126,27 +107,15 @@ describe('repository list grouping', () => {
     )
 
     const grouped = groupRepositories([repoA, repoB, repoC, repoD], cache)
-    expect(grouped).toHaveLength(3)
-
-    expect(grouped[0].identifier).toBe('user1')
-    expect(grouped[0].items).toHaveLength(1)
-
-    expect(grouped[1].identifier).toBe('user2')
-    expect(grouped[1].items).toHaveLength(1)
-
-    expect(grouped[2].identifier).toBe(KnownRepositoryGroup.Enterprise)
-    expect(grouped[2].items).toHaveLength(2)
-
-    expect(grouped[0].items[0].text[0]).toBe('repo')
-    expect(grouped[0].items[0].needsDisambiguation).toBe(false)
-
-    expect(grouped[1].items[0].text[0]).toBe('repo')
-    expect(grouped[1].items[0].needsDisambiguation).toBe(false)
-
-    expect(grouped[2].items[0].text[0]).toBe('enterprise-repo')
-    expect(grouped[2].items[0].needsDisambiguation).toBe(true)
-
-    expect(grouped[2].items[1].text[0]).toBe('enterprise-repo')
-    expect(grouped[2].items[1].needsDisambiguation).toBe(true)
+    expect(grouped).toHaveLength(1)
+    expect(grouped[0].identifier).toBe(KnownRepositoryGroup.NonGitHub)
+    expect(grouped[0].items).toHaveLength(4)
+    expect(grouped[0].items.map(item => item.text[0]).sort()).toEqual([
+      'enterprise-repo',
+      'enterprise-repo',
+      'repo',
+      'repo',
+    ])
+    expect(grouped[0].items.every(item => item.needsDisambiguation)).toBe(true)
   })
 })
